@@ -1,0 +1,100 @@
+import json
+import os
+import urllib.request
+import urllib.error
+
+PLAYER_ID = "53d2bd2a-c8b6-4d50-a16b-3d2c17ca9f89"
+URL = f"https://rainbowcondogames.com/api/players/{PLAYER_ID}"
+STATE_FILE = "state.json"
+
+TOKEN = os.environ["RCG_TOKEN"].strip()
+COOKIE = os.environ["RCG_COOKIE"].strip()
+TOPIC = os.environ["NTFY_TOPIC"].strip()
+TEST = os.environ.get("TEST_NOTIFY") == "true"
+
+
+def notify(title, message, priority="default"):
+    req = urllib.request.Request(
+        f"https://ntfy.sh/{TOPIC}",
+        data=message.encode("utf-8"),
+        headers={"Title": title, "Priority": priority},
+        method="POST",
+    )
+    urllib.request.urlopen(req, timeout=15)
+
+
+def load_state():
+    try:
+        with open(STATE_FILE) as f:
+            return json.load(f)
+    except Exception:
+        return {"online": False, "auth_failed": False}
+
+
+def save_state(state):
+    with open(STATE_FILE, "w") as f:
+        json.dump(state, f)
+
+
+def fetch():
+    req = urllib.request.Request(
+        URL,
+        headers={
+            "Authorization": f"Bearer {TOKEN}",
+            "Cookie": COOKIE,
+            "Accept": "*/*",
+            "Referer": f"https://rainbowcondogames.com/players?id={PLAYER_ID}",
+            "User-Agent": (
+                "Mozilla/5.0 (Linux; Android 16; Pixel 10) AppleWebKit/537.36 "
+                "(KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36"
+            ),
+        },
+    )
+    with urllib.request.urlopen(req, timeout=20) as r:
+        return json.loads(r.read().decode("utf-8"))
+
+
+def main():
+    state = load_state()
+
+    if TEST:
+        notify("Test alert", "Notifications are working.")
+
+    try:
+        data = fetch()
+    except urllib.error.HTTPError as e:
+        print(f"HTTP error {e.code}")
+        if not state.get("auth_failed"):
+            notify(
+                "Checker problem",
+                f"The site returned error {e.code}. Your login token may have "
+                "expired. Copy a fresh token/cookie and update the GitHub secrets.",
+                "high",
+            )
+            state["auth_failed"] = True
+            save_state(state)
+        return
+    except Exception as e:
+        print(f"Request failed: {e}")
+        return
+
+    player = data.get("player", {})
+    presence = player.get("presence") or {}
+    status = presence.get("status", "offline")
+    name = player.get("displayName", "Player")
+    playing = data.get("playing")
+
+    print(f"status={status} lastSeen={presence.get('lastSeen')} playing={playing}")
+
+    is_online = status != "offline"
+
+    if is_online and not state.get("online"):
+        extra = f" Playing: {playing}" if playing else ""
+        notify(f"{name} is online", f"Status: {status}.{extra}", "high")
+
+    state["online"] = is_online
+    state["auth_failed"] = False
+    save_state(state)
+
+
+main()
