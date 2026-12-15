@@ -2,6 +2,7 @@ import json
 import os
 import urllib.request
 import urllib.error
+from datetime import datetime, timedelta
 
 PLAYER_ID = "53d2bd2a-c8b6-4d50-a16b-3d2c17ca9f89"
 URL = f"https://rainbowcondogames.com/api/players/{PLAYER_ID}"
@@ -54,6 +55,14 @@ def fetch():
         return json.loads(r.read().decode("utf-8"))
 
 
+def to_ist(iso):
+    try:
+        dt = datetime.strptime(iso[:19], "%Y-%m-%dT%H:%M:%S") + timedelta(hours=5, minutes=30)
+        return dt.strftime("%d %b, %I:%M %p IST")
+    except Exception:
+        return iso or "unknown"
+
+
 def main():
     state = load_state()
 
@@ -81,16 +90,20 @@ def main():
     player = data.get("player", {})
     presence = player.get("presence") or {}
     status = presence.get("status", "offline")
+    last_seen = presence.get("lastSeen")
     name = player.get("displayName", "Player")
     playing = data.get("playing")
 
-    print(f"status={status} lastSeen={presence.get('lastSeen')} playing={playing}")
+    print(f"status={status} lastSeen={last_seen} playing={playing}")
 
     is_online = status != "offline"
+    was_online = state.get("online", False)
 
-    if is_online and not state.get("online"):
+    if is_online and not was_online:
         extra = f" Playing: {playing}" if playing else ""
         notify(f"{name} is online", f"Status: {status}.{extra}", "high")
+    elif was_online and not is_online:
+        notify(f"{name} is offline", f"Last seen: {to_ist(last_seen)}", "default")
 
     state["online"] = is_online
     state["auth_failed"] = False
