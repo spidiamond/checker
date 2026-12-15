@@ -1,18 +1,16 @@
 name: Check player
 
 on:
-  schedule:
-    - cron: "*/5 * * * *"
   workflow_dispatch:
     inputs:
       test:
         description: "Send a test notification"
         type: boolean
         default: false
-      fake:
-        description: "Pretend the player is online"
-        type: boolean
-        default: false
+
+concurrency:
+  group: check
+  cancel-in-progress: false
 
 jobs:
   check:
@@ -33,5 +31,4 @@ jobs:
           RCG_COOKIE: ${{ secrets.RCG_COOKIE }}
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           TEST_NOTIFY: ${{ github.event.inputs.test }}
-          FAKE_ONLINE: ${{ github.event.inputs.fake }}
         run: python3 check.py
