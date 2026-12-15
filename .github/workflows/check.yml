@@ -29,4 +29,5 @@ jobs:
           RCG_COOKIE: ${{ secrets.RCG_COOKIE }}
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
           TEST_NOTIFY: ${{ github.event.inputs.test }}
+          FAKE_ONLINE: ${{ github.event.inputs.fake }}
         run: python3 check.py
