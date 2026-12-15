@@ -9,6 +9,10 @@ on:
         description: "Send a test notification"
         type: boolean
         default: false
+      fake:
+        description: "Pretend the player is online"
+        type: boolean
+        default: false
 
 jobs:
   check:
