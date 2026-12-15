@@ -86,7 +86,7 @@ def main():
 
     print(f"status={status} lastSeen={presence.get('lastSeen')} playing={playing}")
 
-    is_online = status != "offline"
+    is_online = status != "offline" or os.environ.get("FAKE_ONLINE") == "true"
 
     if is_online and not state.get("online"):
         extra = f" Playing: {playing}" if playing else ""
