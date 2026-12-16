@@ -17,12 +17,13 @@ IST = timezone(timedelta(hours=5, minutes=30))
 TOKEN = os.environ["RCG_TOKEN"].strip()
 COOKIE = os.environ["RCG_COOKIE"].strip()
 TOPIC = os.environ["NTFY_TOPIC"].strip()
+DISCORD = os.environ.get("DISCORD_WEBHOOK", "").strip()
 TEST = os.environ.get("TEST_NOTIFY") == "true"
 
 NAME_KEYS = ["serverName", "server", "gameName", "game", "title", "name", "mode", "map"]
 
 
-def notify(title, message, priority="default"):
+def send_ntfy(title, message, priority):
     req = urllib.request.Request(
         f"https://ntfy.sh/{TOPIC}",
         data=message.encode("utf-8"),
@@ -30,6 +31,33 @@ def notify(title, message, priority="default"):
         method="POST",
     )
     urllib.request.urlopen(req, timeout=15)
+
+
+def send_discord(title, message):
+    if not DISCORD:
+        return
+    body = json.dumps({"content": f"**{title}**\n{message}"}).encode("utf-8")
+    req = urllib.request.Request(
+        DISCORD,
+        data=body,
+        headers={
+            "Content-Type": "application/json",
+            "User-Agent": "DiscordBot (friend-monitor, 1.0)",
+        },
+        method="POST",
+    )
+    urllib.request.urlopen(req, timeout=15)
+
+
+def notify(title, message, priority="default"):
+    try:
+        send_ntfy(title, message, priority)
+    except Exception as e:
+        print(f"ntfy failed: {e}")
+    try:
+        send_discord(title, message)
+    except Exception as e:
+        print(f"discord failed: {e}")
 
 
 def load_state():
