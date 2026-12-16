@@ -1,11 +1,11 @@
 import json
 import os
+import sys
 import urllib.request
 import urllib.error
 from datetime import datetime, timedelta, timezone
 
-PLAYER_ID = "53d2bd2a-c8b6-4d50-a16b-3d2c17ca9f89"
-URL = f"https://rainbowcondogames.com/api/players/{PLAYER_ID}"
+PLAYER_ID = os.environ.get("PLAYER_ID", "").strip()
 STATE_FILE = "state.json"
 
 SUMMARY_HOUR = 23   # send the daily summary at or after this hour, IST (23 = 11 PM)
@@ -79,7 +79,7 @@ def save_state(state):
 
 def fetch():
     req = urllib.request.Request(
-        URL,
+        f"https://rainbowcondogames.com/api/players/{PLAYER_ID}",
         headers={
             "Authorization": f"Bearer {TOKEN}",
             "Cookie": COOKIE,
@@ -169,8 +169,20 @@ def build_summary(sessions, now):
 
 
 def main():
+    if not PLAYER_ID:
+        print("PLAYER_ID is not set. Add it under Settings > Secrets and variables > Actions > Variables.")
+        sys.exit(1)
+
     state = load_state()
     now = datetime.now(UTC)
+
+    # a different player ID means a new account: start with a clean memory
+    if state.get("player_id") != PLAYER_ID:
+        print("Player ID changed, resetting saved state.")
+        state["online"] = False
+        state["sessions"] = []
+        state.pop("place", None)
+        state["player_id"] = PLAYER_ID
 
     if TEST:
         notify("Test alert", "Notifications are working.")
@@ -179,7 +191,7 @@ def main():
         data = fetch()
     except urllib.error.HTTPError as e:
         print(f"HTTP error {e.code}")
-        if not state.get("auth_failed"):
+        if e.code in (401, 403) and not state.get("auth_failed"):
             notify(
                 "Checker problem",
                 f"The site returned error {e.code}. Your login token may have "
@@ -187,7 +199,9 @@ def main():
                 "high",
             )
             state["auth_failed"] = True
-            save_state(state)
+        elif e.code == 404:
+            print("404: the PLAYER_ID may be wrong, or the account was deleted.")
+        save_state(state)
         return
     except Exception as e:
         print(f"Request failed: {e}")
