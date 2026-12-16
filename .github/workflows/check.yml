@@ -30,5 +30,6 @@ jobs:
           RCG_TOKEN: ${{ secrets.RCG_TOKEN }}
           RCG_COOKIE: ${{ secrets.RCG_COOKIE }}
           NTFY_TOPIC: ${{ secrets.NTFY_TOPIC }}
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
           TEST_NOTIFY: ${{ github.event.inputs.test }}
         run: python3 check.py
