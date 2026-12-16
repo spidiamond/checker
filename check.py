@@ -13,6 +13,8 @@ COOKIE = os.environ["RCG_COOKIE"].strip()
 TOPIC = os.environ["NTFY_TOPIC"].strip()
 TEST = os.environ.get("TEST_NOTIFY") == "true"
 
+NAME_KEYS = ["serverName", "server", "gameName", "game", "title", "name", "mode", "map"]
+
 
 def notify(title, message, priority="default"):
     req = urllib.request.Request(
@@ -27,9 +29,12 @@ def notify(title, message, priority="default"):
 def load_state():
     try:
         with open(STATE_FILE) as f:
-            return json.load(f)
+            state = json.load(f)
     except Exception:
-        return {"online": False, "auth_failed": False}
+        state = {}
+    state.setdefault("online", False)
+    state.setdefault("auth_failed", False)
+    return state
 
 
 def save_state(state):
@@ -63,6 +68,25 @@ def to_ist(iso):
         return iso or "unknown"
 
 
+def describe(playing):
+    """Turn the 'playing' field into a short readable label (or None)."""
+    if not playing:
+        return None
+    if isinstance(playing, str):
+        return playing
+    if isinstance(playing, dict):
+        parts = []
+        for key in NAME_KEYS:
+            val = playing.get(key)
+            if isinstance(val, (str, int)) and str(val) not in parts:
+                parts.append(str(val))
+            if len(parts) == 2:
+                break
+        if parts:
+            return " / ".join(parts)
+    return json.dumps(playing, sort_keys=True)
+
+
 def main():
     state = load_state()
 
@@ -92,20 +116,31 @@ def main():
     status = presence.get("status", "offline")
     last_seen = presence.get("lastSeen")
     name = player.get("displayName", "Player")
-    playing = data.get("playing")
+    playing_raw = data.get("playing")
+    place = describe(playing_raw)
 
-    print(f"status={status} lastSeen={last_seen} playing={playing}")
+    print(f"status={status} lastSeen={last_seen} playing={json.dumps(playing_raw)}")
 
     is_online = status != "offline"
     was_online = state.get("online", False)
+    known_place = "place" in state
+    old_place = state.get("place")
 
     if is_online and not was_online:
-        extra = f" Playing: {playing}" if playing else ""
+        extra = f" Playing: {place}" if place else ""
         notify(f"{name} is online", f"Status: {status}.{extra}", "high")
     elif was_online and not is_online:
-        notify(f"{name} is offline", f"Last seen: {to_ist(last_seen)}", "default")
+        notify(f"{name} is offline", f"Last seen: {to_ist(last_seen)}")
+    elif is_online and was_online and known_place and place != old_place:
+        if place and old_place:
+            notify(f"{name} changed server", f"{old_place}  ->  {place}")
+        elif place:
+            notify(f"{name} joined a game", f"Now playing: {place}")
+        else:
+            notify(f"{name} left the game", f"Was in: {old_place}")
 
     state["online"] = is_online
+    state["place"] = place if is_online else None
     state["auth_failed"] = False
     save_state(state)
 
