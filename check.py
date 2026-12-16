@@ -2,11 +2,17 @@ import json
 import os
 import urllib.request
 import urllib.error
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 PLAYER_ID = "53d2bd2a-c8b6-4d50-a16b-3d2c17ca9f89"
 URL = f"https://rainbowcondogames.com/api/players/{PLAYER_ID}"
 STATE_FILE = "state.json"
+
+SUMMARY_HOUR = 23   # send the daily summary at or after this hour, IST (23 = 11 PM)
+KEEP_DAYS = 3       # how long to remember old sessions
+
+UTC = timezone.utc
+IST = timezone(timedelta(hours=5, minutes=30))
 
 TOKEN = os.environ["RCG_TOKEN"].strip()
 COOKIE = os.environ["RCG_COOKIE"].strip()
@@ -34,6 +40,7 @@ def load_state():
         state = {}
     state.setdefault("online", False)
     state.setdefault("auth_failed", False)
+    state.setdefault("sessions", [])
     return state
 
 
@@ -60,12 +67,33 @@ def fetch():
         return json.loads(r.read().decode("utf-8"))
 
 
+def parse_iso(s):
+    return datetime.strptime(s[:19], "%Y-%m-%dT%H:%M:%S").replace(tzinfo=UTC)
+
+
+def to_iso(dt):
+    return dt.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%S")
+
+
 def to_ist(iso):
     try:
-        dt = datetime.strptime(iso[:19], "%Y-%m-%dT%H:%M:%S") + timedelta(hours=5, minutes=30)
-        return dt.strftime("%d %b, %I:%M %p IST")
+        return parse_iso(iso).astimezone(IST).strftime("%d %b, %I:%M %p IST")
     except Exception:
         return iso or "unknown"
+
+
+def fmt_time(dt):
+    return dt.astimezone(IST).strftime("%I:%M %p").lstrip("0")
+
+
+def fmt_dur(td):
+    minutes = int(td.total_seconds() // 60)
+    h, m = divmod(minutes, 60)
+    if h and m:
+        return f"{h}h {m}m"
+    if h:
+        return f"{h}h"
+    return f"{m}m"
 
 
 def describe(playing):
@@ -87,8 +115,34 @@ def describe(playing):
     return json.dumps(playing, sort_keys=True)
 
 
+def build_summary(sessions, now):
+    """Summary of the current IST day (midnight to midnight)."""
+    today = now.astimezone(IST).date()
+    day_start = datetime(today.year, today.month, today.day, tzinfo=IST)
+    day_end = day_start + timedelta(days=1)
+
+    lines = []
+    total = timedelta()
+    for s in sessions:
+        start = parse_iso(s["start"])
+        end = parse_iso(s["end"]) if s.get("end") else now
+        a, b = max(start, day_start), min(end, day_end)
+        if b <= a:
+            continue
+        total += b - a
+        line = f"{len(lines) + 1}. {fmt_time(a)} - {fmt_time(b)} ({fmt_dur(b - a)})"
+        if s.get("places"):
+            line += " | " + ", ".join(s["places"][:3])
+        lines.append(line)
+
+    if not lines:
+        return "Not seen online today."
+    return "\n".join(lines) + f"\nTotal online: {fmt_dur(total)}"
+
+
 def main():
     state = load_state()
+    now = datetime.now(UTC)
 
     if TEST:
         notify("Test alert", "Notifications are working.")
@@ -126,6 +180,7 @@ def main():
     known_place = "place" in state
     old_place = state.get("place")
 
+    # ---- instant alerts ----
     if is_online and not was_online:
         extra = f" Playing: {place}" if place else ""
         notify(f"{name} is online", f"Status: {status}.{extra}", "high")
@@ -138,6 +193,40 @@ def main():
             notify(f"{name} joined a game", f"Now playing: {place}")
         else:
             notify(f"{name} left the game", f"Was in: {old_place}")
+
+    # ---- session tracking for the daily summary ----
+    sessions = state["sessions"]
+    open_session = sessions[-1] if sessions and sessions[-1].get("end") is None else None
+
+    if is_online:
+        if open_session is None:
+            open_session = {"start": to_iso(now), "end": None, "places": []}
+            sessions.append(open_session)
+        if place and place not in open_session["places"]:
+            open_session["places"].append(place)
+    elif open_session is not None:
+        end = now
+        try:
+            ls = parse_iso(last_seen)
+            if parse_iso(open_session["start"]) <= ls <= now:
+                end = ls
+        except Exception:
+            pass
+        open_session["end"] = to_iso(end)
+
+    if TEST:
+        notify(f"{name} summary preview", build_summary(sessions, now))
+
+    # ---- daily summary ----
+    now_ist = now.astimezone(IST)
+    today_key = now_ist.date().isoformat()
+    if now_ist.hour >= SUMMARY_HOUR and state.get("last_summary") != today_key:
+        notify(f"{name} daily summary ({now_ist.strftime('%d %b')})", build_summary(sessions, now))
+        state["last_summary"] = today_key
+        cutoff = now - timedelta(days=KEEP_DAYS)
+        state["sessions"] = [
+            s for s in sessions if s.get("end") is None or parse_iso(s["end"]) > cutoff
+        ]
 
     state["online"] = is_online
     state["place"] = place if is_online else None
